@@ -11,7 +11,8 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun HomeScreen(
     onScan: () -> Unit,
-    onGuide: () -> Unit
+    onGuide: () -> Unit,
+    onCompress: () -> Unit
 ) {
     Scaffold(contentWindowInsets = WindowInsets.safeDrawing) { padding ->
         Column(
@@ -50,12 +51,11 @@ fun HomeScreen(
             Spacer(Modifier.height(12.dp))
 
             OutlinedButton(
-                onClick = {},
-                enabled = false,
+                onClick = onCompress,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-            ) { Text("Kompres (segera hadir)") }
+            ) { Text("Kompres Foto") }
         }
     }
 }

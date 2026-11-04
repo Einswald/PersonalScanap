@@ -16,24 +16,46 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+enum class StoredKind(val publicDir: String) {
+    DOCUMENT(Environment.DIRECTORY_DOCUMENTS),
+    IMAGE(Environment.DIRECTORY_PICTURES)
+}
+
 class FileStorageRepository(private val context: Context) {
 
     fun savePdf(write: (OutputStream) -> Unit): Result<Uri> = runCatching {
-        val name =
-            "Scan_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.pdf"
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) saveScoped(name, write)
-        else saveLegacy(name, write)
+        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+        save("Scan_$stamp.pdf", "application/pdf", StoredKind.DOCUMENT, write)
     }
 
-    private fun saveScoped(name: String, write: (OutputStream) -> Unit): Uri {
+    fun saveJpeg(sourceName: String, write: (OutputStream) -> Unit): Result<Uri> = runCatching {
+        val base = sourceName.substringBeforeLast('.')
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .take(60)
+            .ifBlank { "foto" }
+        save("${base}_kompres.jpg", "image/jpeg", StoredKind.IMAGE, write)
+    }
+
+    private fun save(
+        name: String, mime: String, kind: StoredKind, write: (OutputStream) -> Unit
+    ): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) saveScoped(name, mime, kind, write)
+        else saveLegacy(name, mime, kind, write)
+
+    private fun saveScoped(
+        name: String, mime: String, kind: StoredKind, write: (OutputStream) -> Unit
+    ): Uri {
         val resolver = context.contentResolver
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
-            put(MediaStore.MediaColumns.MIME_TYPE, "application/pdf")
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER")
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, "${kind.publicDir}/$FOLDER")
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
-        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val collection = when (kind) {
+            StoredKind.DOCUMENT -> MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+            StoredKind.IMAGE -> MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
         val uri = resolver.insert(collection, values) ?: throw IOException("Gagal membuat file")
         try {
             resolver.openOutputStream(uri)?.use(write) ?: throw IOException("Gagal membuka file")
@@ -48,26 +70,31 @@ class FileStorageRepository(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun saveLegacy(name: String, write: (OutputStream) -> Unit): Uri {
-        val dir = File(
-            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-            FOLDER
-        )
+    private fun saveLegacy(
+        name: String, mime: String, kind: StoredKind, write: (OutputStream) -> Unit
+    ): Uri {
+        val dir = File(Environment.getExternalStoragePublicDirectory(kind.publicDir), FOLDER)
         if (!dir.exists() && !dir.mkdirs()) throw IOException("Gagal membuat folder")
-        val file = File(dir, name)
+
+        var file = File(dir, name)
+        if (file.exists()) {
+            val stem = name.substringBeforeLast('.')
+            val ext = name.substringAfterLast('.')
+            var i = 1
+            while (file.exists()) {
+                file = File(dir, "${stem}_$i.$ext")
+                i++
+            }
+        }
         try {
             FileOutputStream(file).use(write)
         } catch (e: Exception) {
             file.delete()
             throw e
         }
-        MediaScannerConnection.scanFile(
-            context,
-            arrayOf(file.absolutePath),
-            arrayOf("application/pdf"),
-            null
-        )
-        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)    }
+        MediaScannerConnection.scanFile(context, arrayOf(file.absolutePath), arrayOf(mime), null)
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
 
     private companion object {
         const val FOLDER = "ScanApp"

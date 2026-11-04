@@ -12,6 +12,7 @@ import androidx.navigation.navArgument
 import com.eon.scanapp.ui.SaveState
 import com.eon.scanapp.ui.ScanSessionViewModel
 import com.eon.scanapp.ui.capture.CaptureScreen
+import com.eon.scanapp.ui.compress.CompressScreen
 import com.eon.scanapp.ui.crop.CropScreen
 import com.eon.scanapp.ui.guide.GuideScreen
 import com.eon.scanapp.ui.home.HomeScreen
@@ -22,6 +23,7 @@ import java.io.File
 private object Routes {
     const val HOME = "home"
     const val GUIDE = "guide"
+    const val COMPRESS = "compress"
     const val CAPTURE = "capture"
     const val CROP = "crop"
     const val LIST = "list"
@@ -58,8 +60,13 @@ fun AppNavHost(session: ScanSessionViewModel) {
         composable(Routes.HOME) {
             HomeScreen(
                 onScan = { nav.navigate(Routes.CAPTURE) },
-                onGuide = { nav.navigate(Routes.GUIDE) }
+                onGuide = { nav.navigate(Routes.GUIDE) },
+                onCompress = { nav.navigate(Routes.COMPRESS) }
             )
+        }
+
+        composable(Routes.COMPRESS) {
+            CompressScreen(onBack = { nav.popBackStack() })
         }
 
         composable(Routes.GUIDE) {
