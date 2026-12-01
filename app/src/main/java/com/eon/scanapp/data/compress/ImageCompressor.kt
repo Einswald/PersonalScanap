@@ -12,10 +12,16 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.min
 
-enum class Preset(val label: String, val quality: Int, val maxDim: Int) {
-    LIGHT("Ringan", 85, 2560),
-    MEDIUM("Sedang", 75, 1600),
-    STRONG("Tinggi", 60, 1024)
+enum class Preset(
+    val label: String,
+    val quality: Int,
+    val maxDim: Int,
+    val pdfQuality: Int,
+    val pdfMaxDim: Int
+) {
+    LIGHT("Ringan", 85, 2560, 80, 2000),
+    MEDIUM("Sedang", 75, 1600, 70, 1500),
+    STRONG("Tinggi", 60, 1024, 55, 1100)
 }
 
 sealed class CompressMode {
@@ -24,12 +30,25 @@ sealed class CompressMode {
 }
 
 sealed class CompressOutcome {
-    class Success(val bytes: ByteArray, val quality: Int, val maxSide: Int) : CompressOutcome()
+
+    class Success(
+        val bytes: ByteArray,
+        val quality: Int,
+        val maxSide: Int,
+        val width: Int,
+        val height: Int
+    ) : CompressOutcome()
+
     object TargetUnreachable : CompressOutcome()
     class Failed(val message: String) : CompressOutcome()
 }
 
-data class SourceInfo(val uri: Uri, val name: String, val sizeBytes: Long)
+data class SourceInfo(
+    val uri: Uri,
+    val name: String,
+    val sizeBytes: Long,
+    val isPdf: Boolean = false
+)
 
 object ImageCompressor {
 
@@ -56,7 +75,9 @@ object ImageCompressor {
             size =
                 context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
         }
-        return SourceInfo(uri, name, size)
+        val isPdf = context.contentResolver.getType(uri) == "application/pdf" ||
+                name.endsWith(".pdf", ignoreCase = true)
+        return SourceInfo(uri, name, size, isPdf)
     }
 
     fun compress(context: Context, uri: Uri, mode: CompressMode): CompressOutcome = try {
@@ -75,7 +96,9 @@ object ImageCompressor {
             ?: return CompressOutcome.Failed("Gagal membaca gambar")
         try {
             val side = max(bmp.width, bmp.height)
-            return CompressOutcome.Success(encode(bmp, preset.quality), preset.quality, side)
+            return CompressOutcome.Success(
+                encode(bmp, preset.quality), preset.quality, side, bmp.width, bmp.height
+            )
         } finally {
             bmp.recycle()
         }
@@ -84,13 +107,23 @@ object ImageCompressor {
     private fun toTarget(context: Context, uri: Uri, maxBytes: Long): CompressOutcome {
         val source = sourceMaxSide(context, uri)
             ?: return CompressOutcome.Failed("Gagal membaca gambar")
-        val start = min(source, START_CAP)
-        val dims = (listOf(start) + LADDER.filter { it < start }).distinct()
+        return fitBitmapToBudget(maxBytes, min(source, START_CAP), LADDER) { dim ->
+            loadFlat(context, uri, dim)
+        }
+    }
+
+    /** load(dim) harus mengembalikan bitmap baru tiap dipanggil; bitmap di-recycle di sini. */
+    fun fitBitmapToBudget(
+        maxBytes: Long,
+        startDim: Int,
+        ladder: List<Int>,
+        load: (Int) -> Bitmap?
+    ): CompressOutcome {
+        val dims = (listOf(startDim) + ladder.filter { it < startDim }).distinct()
 
         // Utamakan resolusi setinggi mungkin pada kualitas lantai
         for (dim in dims) {
-            val bmp = loadFlat(context, uri, dim)
-                ?: return CompressOutcome.Failed("Gagal membaca gambar")
+            val bmp = load(dim) ?: return CompressOutcome.Failed("Gagal membaca gambar")
             try {
                 val atFloor = encode(bmp, QUALITY_FLOOR)
                 if (atFloor.size <= maxBytes) {
@@ -102,8 +135,7 @@ object ImageCompressor {
         }
 
         // Upaya terakhir: resolusi terkecil, kualitas di bawah lantai
-        val bmp = loadFlat(context, uri, dims.last())
-            ?: return CompressOutcome.Failed("Gagal membaca gambar")
+        val bmp = load(dims.last()) ?: return CompressOutcome.Failed("Gagal membaca gambar")
         try {
             val atMin = encode(bmp, QUALITY_MIN)
             return if (atMin.size <= maxBytes) {
@@ -133,10 +165,10 @@ object ImageCompressor {
                 hi = mid - 1
             }
         }
-        return CompressOutcome.Success(best, lo, max(bmp.width, bmp.height))
+        return CompressOutcome.Success(best, lo, max(bmp.width, bmp.height), bmp.width, bmp.height)
     }
 
-    private fun encode(bmp: Bitmap, quality: Int): ByteArray {
+    fun encode(bmp: Bitmap, quality: Int): ByteArray {
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, quality, out)
         return out.toByteArray()

@@ -38,7 +38,7 @@ fun CompressScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text("Kompres Foto") },
+                title = { Text("Kompres") },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Kembali")
@@ -54,11 +54,11 @@ fun CompressScreen(
                 .padding(horizontal = 16.dp)
         ) {
             OutlinedButton(
-                onClick = { picker.launch(arrayOf("image/*")) },
+                onClick = { picker.launch(arrayOf("image/*", "application/pdf")) },
                 enabled = !state.isRunning,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(if (state.items.isEmpty()) "Pilih Foto" else "Ganti Foto (${state.items.size} dipilih)")
+                Text(if (state.items.isEmpty()) "Pilih Foto / PDF" else "Ganti File (${state.items.size} dipilih)")
             }
 
             Spacer(Modifier.height(12.dp))
@@ -123,6 +123,14 @@ fun CompressScreen(
                 }
             }
 
+            if (state.items.any { it.isPdf }) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    "Catatan: PDF diubah menjadi gambar per halaman, jadi teks tidak bisa diseleksi atau dicari lagi.",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            }
+
             state.message?.let {
                 Spacer(Modifier.height(8.dp))
                 Text(
@@ -137,7 +145,10 @@ fun CompressScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    "Memproses ${(state.results.size + 1).coerceAtMost(state.items.size)}/${state.items.size}",
+                    buildString {
+                        append("Memproses ${(state.results.size + 1).coerceAtMost(state.items.size)}/${state.items.size}")
+                        state.status?.let { append(" · $it") }
+                    },
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -156,7 +167,7 @@ fun CompressScreen(
 
             if (!state.isRunning && state.results.values.any { it is ItemResult.Done }) {
                 Text(
-                    "Hasil disimpan di Pictures/ScanApp",
+                    "Hasil disimpan di Pictures/ScanApp (foto) dan Documents/ScanApp (PDF)",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -188,20 +199,23 @@ private fun ItemRow(item: SourceInfo, text: String) {
     }
 }
 
-private fun presetHint(p: Preset): String = when (p) {
-    Preset.LIGHT -> "Kualitas tinggi, ukuran turun sedikit (maks ${p.maxDim} px)"
-    Preset.MEDIUM -> "Seimbang, cocok untuk kirim lewat chat (maks ${p.maxDim} px)"
-    Preset.STRONG -> "Ukuran paling kecil, detail teks bisa berkurang (maks ${p.maxDim} px)"
+private fun presetHint(p: Preset): String {
+    val base = when (p) {
+        Preset.LIGHT -> "Kualitas tinggi, ukuran turun sedikit"
+        Preset.MEDIUM -> "Seimbang, cocok untuk kirim lewat chat"
+        Preset.STRONG -> "Ukuran paling kecil, detail teks bisa berkurang"
+    }
+    return "$base (foto maks ${p.maxDim} px, halaman PDF maks ${p.pdfMaxDim} px)"
 }
 
 private fun resultText(item: SourceInfo, result: ItemResult?): String = when (result) {
     null -> "Ukuran asli: ${formatSize(item.sizeBytes)}"
     is ItemResult.Done -> {
         val pct = if (item.sizeBytes > 0) 100 - (result.newSize * 100 / item.sizeBytes) else 0
-        "${formatSize(item.sizeBytes)} → ${formatSize(result.newSize)} (−$pct%) · ${result.maxSide} px, kualitas ${result.quality}"
+        "${formatSize(item.sizeBytes)} → ${formatSize(result.newSize)} (−$pct%) · ${result.detail}"
     }
 
-    ItemResult.NotSmaller -> "Hasil tidak lebih kecil dari aslinya, tidak disimpan"
+    ItemResult.NotSmaller -> "Hasil tidak lebih kecil dari aslinya, tidak disimpan (PDF teks biasanya sudah efisien)"
     ItemResult.AlreadyUnderTarget -> "Sudah di bawah target (${formatSize(item.sizeBytes)}), tidak diubah"
     ItemResult.TargetUnreachable -> "Target tidak tercapai walau kualitas diturunkan ke batas terendah"
     is ItemResult.Failed -> "Gagal: ${result.message}"

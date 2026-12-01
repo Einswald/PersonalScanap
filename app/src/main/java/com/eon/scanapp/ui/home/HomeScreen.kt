@@ -55,7 +55,7 @@ fun HomeScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)
-            ) { Text("Kompres Foto") }
+            ) { Text("Kompres Foto & PDF") }
         }
     }
 }

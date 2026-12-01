@@ -7,19 +7,24 @@ import androidx.lifecycle.viewModelScope
 import com.eon.scanapp.data.compress.CompressMode
 import com.eon.scanapp.data.compress.CompressOutcome
 import com.eon.scanapp.data.compress.ImageCompressor
+import com.eon.scanapp.data.compress.PdfCompressor
+import com.eon.scanapp.data.compress.PdfOutcome
 import com.eon.scanapp.data.compress.Preset
 import com.eon.scanapp.data.compress.SourceInfo
 import com.eon.scanapp.data.storage.FileStorageRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 
 sealed class ItemResult {
-    data class Done(val savedUri: Uri, val newSize: Long, val quality: Int, val maxSide: Int) : ItemResult()
+    data class Done(val savedUri: Uri, val newSize: Long, val detail: String) : ItemResult()
     object NotSmaller : ItemResult()
     object AlreadyUnderTarget : ItemResult()
     object TargetUnreachable : ItemResult()
@@ -32,6 +37,7 @@ data class CompressUiState(
     val preset: Preset = Preset.MEDIUM,
     val targetKb: String = "500",
     val isRunning: Boolean = false,
+    val status: String? = null,
     val results: Map<Uri, ItemResult> = emptyMap(),
     val message: String? = null
 )
@@ -73,21 +79,37 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
             CompressMode.TargetSize(kb * 1024)
         }
 
-        _state.update { it.copy(isRunning = true, results = emptyMap(), message = null) }
+        _state.update {
+            it.copy(
+                isRunning = true,
+                results = emptyMap(),
+                status = null,
+                message = null
+            )
+        }
         viewModelScope.launch {
             for (item in s.items) {
-                val result = withContext(Dispatchers.IO) { process(item, mode) }
-                _state.update { it.copy(results = it.results + (item.uri to result)) }
+                val result = withContext(Dispatchers.IO) { process(item, mode, this) }
+                _state.update {
+                    it.copy(
+                        results = it.results + (item.uri to result),
+                        status = null
+                    )
+                }
             }
-            _state.update { it.copy(isRunning = false) }
+            _state.update { it.copy(isRunning = false, status = null) }
         }
     }
 
-    private fun process(item: SourceInfo, mode: CompressMode): ItemResult {
+    private fun process(item: SourceInfo, mode: CompressMode, scope: CoroutineScope): ItemResult {
         if (mode is CompressMode.TargetSize && item.sizeBytes in 1..mode.maxBytes) {
             return ItemResult.AlreadyUnderTarget
         }
-        return when (val o = ImageCompressor.compress(getApplication(), item.uri, mode)) {
+        return if (item.isPdf) processPdf(item, mode, scope) else processImage(item, mode)
+    }
+
+    private fun processImage(item: SourceInfo, mode: CompressMode): ItemResult =
+        when (val o = ImageCompressor.compress(getApplication(), item.uri, mode)) {
             is CompressOutcome.Failed -> ItemResult.Failed(o.message)
             CompressOutcome.TargetUnreachable -> ItemResult.TargetUnreachable
             is CompressOutcome.Success -> {
@@ -95,11 +117,51 @@ class CompressViewModel(app: Application) : AndroidViewModel(app) {
                     ItemResult.NotSmaller
                 } else {
                     storage.saveJpeg(item.name) { out -> out.write(o.bytes) }.fold(
-                        onSuccess = { ItemResult.Done(it, o.bytes.size.toLong(), o.quality, o.maxSide) },
+                        onSuccess = {
+                            ItemResult.Done(
+                                it,
+                                o.bytes.size.toLong(),
+                                "${o.maxSide} px, kualitas ${o.quality}"
+                            )
+                        },
                         onFailure = { ItemResult.Failed(it.message ?: "Gagal menyimpan") }
                     )
                 }
             }
+        }
+
+    private fun processPdf(
+        item: SourceInfo,
+        mode: CompressMode,
+        scope: CoroutineScope
+    ): ItemResult {
+        val ctx = getApplication<Application>()
+        // Hasil ditulis ke cache dulu supaya ukuran akhir diketahui sebelum menyimpan
+        val temp = File(ctx.cacheDir, "pdf_out_${System.nanoTime()}.pdf")
+        try {
+            val outcome = PdfCompressor.compress(ctx, item.uri, mode, temp) { done, total ->
+                scope.ensureActive() // berhenti kalau layar ditutup
+                _state.update { it.copy(status = "Halaman $done/$total") }
+            }
+            return when (outcome) {
+                PdfOutcome.TargetUnreachable -> ItemResult.TargetUnreachable
+                is PdfOutcome.Failed -> ItemResult.Failed(outcome.message)
+                is PdfOutcome.Success -> {
+                    val size = temp.length()
+                    if (item.sizeBytes > 0 && size >= item.sizeBytes) {
+                        ItemResult.NotSmaller
+                    } else {
+                        storage.saveCompressedPdf(item.name) { out ->
+                            temp.inputStream().use { it.copyTo(out) }
+                        }.fold(
+                            onSuccess = { ItemResult.Done(it, size, "${outcome.pages} halaman") },
+                            onFailure = { ItemResult.Failed(it.message ?: "Gagal menyimpan") }
+                        )
+                    }
+                }
+            }
+        } finally {
+            temp.delete()
         }
     }
 

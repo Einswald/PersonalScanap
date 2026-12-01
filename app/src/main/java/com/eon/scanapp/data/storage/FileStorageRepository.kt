@@ -36,6 +36,15 @@ class FileStorageRepository(private val context: Context) {
         save("${base}_kompres.jpg", "image/jpeg", StoredKind.IMAGE, write)
     }
 
+    fun saveCompressedPdf(sourceName: String, write: (OutputStream) -> Unit): Result<Uri> =
+        runCatching {
+            val base = sourceName.substringBeforeLast('.')
+                .replace(Regex("[^A-Za-z0-9._-]"), "_")
+                .take(60)
+                .ifBlank { "dokumen" }
+            save("${base}_kompres.pdf", "application/pdf", StoredKind.DOCUMENT, write)
+        }
+
     private fun save(
         name: String, mime: String, kind: StoredKind, write: (OutputStream) -> Unit
     ): Uri =

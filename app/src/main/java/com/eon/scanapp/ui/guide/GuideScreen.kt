@@ -15,7 +15,8 @@ private val steps = listOf(
     "Ambil foto dokumen" to "Letakkan dokumen di permukaan datar dengan cahaya merata, pas di dalam bingkai putih, lalu ketuk tombol kamera.",
     "Potong gambar" to "Tarik sudut kotak untuk memilih area dokumen, atau geser seluruh kotak. Ketuk Potong. Pilih Ulangi untuk memotret ulang.",
     "Atur halaman" to "Di daftar halaman, ketuk + Tambah Halaman untuk dokumen lebih dari satu lembar, atau Hapus untuk membuang halaman.",
-    "Simpan sebagai PDF" to "File tersimpan di folder Documents/ScanApp. Dari layar hasil, kamu bisa langsung membuka atau membagikannya."
+    "Simpan sebagai PDF" to "File tersimpan di folder Documents/ScanApp. Dari layar hasil, kamu bisa langsung membuka atau membagikannya.",
+    "Kompres foto & PDF" to "Pilih file, lalu pilih Preset, atau Target ukuran (misalnya 500 KB untuk batas upload). Hasil disimpan sebagai file baru; file asli tidak diubah."
 )
 
 @OptIn(ExperimentalMaterial3Api::class)
