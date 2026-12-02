@@ -11,8 +11,12 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.material3.MaterialTheme
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.lifecycleScope
+import com.eon.scanapp.data.storage.TempFileCleaner
 import com.eon.scanapp.ui.ScanSessionViewModel
 import com.eon.scanapp.ui.navigation.AppNavHost
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -25,6 +29,11 @@ class MainActivity : ComponentActivity() {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+
+        // Hanya saat start baru, bukan saat Activity dibuat ulang (rotasi) agar sesi yang berjalan aman
+        if (savedInstanceState == null) {
+            lifecycleScope.launch(Dispatchers.IO) { TempFileCleaner.cleanStale(applicationContext) }
+        }
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED

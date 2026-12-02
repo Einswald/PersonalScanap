@@ -1,11 +1,17 @@
 package com.eon.scanapp.ui.capture
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.provider.Settings
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.Preview
@@ -24,9 +30,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.eon.scanapp.R
@@ -43,6 +53,34 @@ fun CaptureScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     val uiState by viewModel.uiState.collectAsState()
 
+    var hasCameraPermission by remember { mutableStateOf(isCameraGranted(context)) }
+    var permanentlyDenied by remember { mutableStateOf(false) }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasCameraPermission = granted
+        if (!granted) {
+            // Setelah penolakan, rationale == false berarti sistem tidak akan menampilkan dialog lagi
+            val activity = context.findActivity()
+            permanentlyDenied = activity == null ||
+                    !ActivityCompat.shouldShowRequestPermissionRationale(
+                        activity,
+                        Manifest.permission.CAMERA
+                    )
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!hasCameraPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    // Pengguna bisa mengaktifkan izin lewat Pengaturan lalu kembali ke aplikasi
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        hasCameraPermission = isCameraGranted(context)
+        if (hasCameraPermission) permanentlyDenied = false
+    }
+
     LaunchedEffect(uiState) {
         if (uiState is CaptureUiState.Error) {
             delay(3000)
@@ -50,26 +88,21 @@ fun CaptureScreen(
         }
     }
 
-    var hasCameraPermission by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.CAMERA
-            ) == PackageManager.PERMISSION_GRANTED
-        )
+    val imageCapture = remember {
+        ImageCapture.Builder()
+            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+            .setJpegQuality(95)
+            .build()
     }
 
-    val permissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted -> hasCameraPermission = granted }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
 
-    LaunchedEffect(Unit) {
-        if (!hasCameraPermission) {
-            permissionLauncher.launch(Manifest.permission.CAMERA)
-        }
+    LaunchedEffect(camera, torchOn) {
+        camera?.cameraControl?.enableTorch(torchOn)
     }
 
-    val imageCapture = remember { ImageCapture.Builder().build() }
-
+    // Kamera di-bind ke lifecycle Activity, jadi harus dilepas manual saat layar ini ditinggalkan
     DisposableEffect(Unit) {
         onDispose {
             runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() }
@@ -77,7 +110,6 @@ fun CaptureScreen(
     }
 
     Scaffold(
-        // Wajib: biar tombol/topbar tidak ketimpa status bar/nav bar di Android 15/16
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
@@ -108,7 +140,7 @@ fun CaptureScreen(
                                     it.setSurfaceProvider(previewView.surfaceProvider)
                                 }
                                 cameraProvider.unbindAll()
-                                cameraProvider.bindToLifecycle(
+                                camera = cameraProvider.bindToLifecycle(
                                     lifecycleOwner,
                                     CameraSelector.DEFAULT_BACK_CAMERA,
                                     preview,
@@ -125,10 +157,21 @@ fun CaptureScreen(
                     modifier = Modifier.fillMaxSize()
                 )
 
-                // Overlay guide kotak — statis, bukan auto-detect
+                // Overlay guide kotak: statis, bukan auto-detect
                 DocumentGuideOverlay(modifier = Modifier.fillMaxSize())
 
-                // Tombol shutter
+                // Senter hanya muncul di perangkat yang punya lampu
+                if (camera?.cameraInfo?.hasFlashUnit() == true) {
+                    FilterChip(
+                        selected = torchOn,
+                        onClick = { torchOn = !torchOn },
+                        label = { Text(if (torchOn) "Senter: Hidup" else "Senter") },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 24.dp, bottom = 52.dp)
+                    )
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -139,7 +182,10 @@ fun CaptureScreen(
                     FloatingActionButton(
                         onClick = {
                             if (uiState !is CaptureUiState.Capturing) {
-                                viewModel.capturePhoto(context, imageCapture) { uri -> onPhotoCaptured(uri) }
+                                viewModel.capturePhoto(
+                                    context,
+                                    imageCapture
+                                ) { uri -> onPhotoCaptured(uri) }
                             }
                         },
                         modifier = Modifier.size(72.dp)
@@ -163,20 +209,48 @@ fun CaptureScreen(
                 }
             } else {
                 Column(
-                    modifier = Modifier.align(Alignment.Center),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Izin kamera diperlukan untuk memindai dokumen")
+                    Text(
+                        text = if (permanentlyDenied) {
+                            "Izin kamera ditolak. Aktifkan lewat Pengaturan > Izin untuk memindai dokumen."
+                        } else {
+                            "Izin kamera diperlukan untuk memindai dokumen"
+                        },
+                        textAlign = TextAlign.Center
+                    )
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(onClick = {
-                        permissionLauncher.launch(Manifest.permission.CAMERA)
+                        if (permanentlyDenied) openAppSettings(context)
+                        else permissionLauncher.launch(Manifest.permission.CAMERA)
                     }) {
-                        Text("Berikan Izin")
+                        Text(if (permanentlyDenied) "Buka Pengaturan" else "Berikan Izin")
                     }
                 }
             }
         }
     }
+}
+
+private fun isCameraGranted(context: Context): Boolean =
+    ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+            PackageManager.PERMISSION_GRANTED
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+private fun openAppSettings(context: Context) {
+    val intent = Intent(
+        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+        Uri.fromParts("package", context.packageName, null)
+    )
+    context.startActivity(intent)
 }
 
 @Composable
