@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.eon.scanapp.data.image.DocFilter
 import kotlinx.coroutines.launch
 import kotlin.math.hypot
 import kotlin.math.min
@@ -35,16 +36,20 @@ fun CropScreen(
     sourceUri: Uri,
     onCropped: (Uri) -> Unit,
     onCancel: () -> Unit,
+    initialFilter: DocFilter = DocFilter.ORIGINAL,
+    onFilterChosen: (DocFilter) -> Unit = {},
     viewModel: CropViewModel = viewModel()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val state by viewModel.state.collectAsState()
+    val filter by viewModel.filter.collectAsState()
+    val preview by viewModel.preview.collectAsState()
 
     var crop by remember(sourceUri) { mutableStateOf(Rect(0.05f, 0.05f, 0.95f, 0.95f)) }
     var isSaving by remember { mutableStateOf(false) }
 
-    LaunchedEffect(sourceUri) { viewModel.load(sourceUri) }
+    LaunchedEffect(sourceUri) { viewModel.load(sourceUri, initialFilter) }
     BackHandler(enabled = !isSaving) { onCancel() }
 
     Scaffold(
@@ -66,9 +71,29 @@ fun CropScreen(
                     CropLoadState.Loading -> CircularProgressIndicator()
                     is CropLoadState.Error -> Text(s.message)
                     is CropLoadState.Ready -> CropArea(
-                        bitmap = s.bitmap,
+                        bitmap = if (filter != DocFilter.ORIGINAL) (preview
+                            ?: s.bitmap) else s.bitmap,
                         crop = crop,
                         onCropChange = { crop = it }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DocFilter.values().forEach { f ->
+                    FilterChip(
+                        selected = filter == f,
+                        onClick = {
+                            viewModel.setFilter(f)
+                            onFilterChosen(f)
+                        },
+                        enabled = !isSaving,
+                        label = { Text(f.label) }
                     )
                 }
             }

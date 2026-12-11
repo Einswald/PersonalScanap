@@ -36,6 +36,7 @@ fun AppNavHost(session: ScanSessionViewModel) {
     val context = LocalContext.current
     val pages by session.pages.collectAsState()
     val saveState by session.saveState.collectAsState()
+    val docFilter by session.docFilter.collectAsState()
 
     LaunchedEffect(saveState) {
         when (val s = saveState) {
@@ -89,6 +90,8 @@ fun AppNavHost(session: ScanSessionViewModel) {
             val uri = Uri.parse(entry.arguments?.getString("uri").orEmpty())
             CropScreen(
                 sourceUri = uri,
+                initialFilter = docFilter,
+                onFilterChosen = session::setDocFilter,
                 onCropped = { cropped ->
                     uri.path?.let { File(it).delete() } // foto asli tidak diperlukan lagi
                     session.addPage(cropped)

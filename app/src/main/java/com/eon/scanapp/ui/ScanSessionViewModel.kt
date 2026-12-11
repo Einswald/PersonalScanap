@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.eon.scanapp.data.image.DocFilter
 import com.eon.scanapp.data.pdf.PdfGenerator
 import com.eon.scanapp.data.storage.FileStorageRepository
 import com.eon.scanapp.domain.model.ScanPage
@@ -33,6 +34,12 @@ class ScanSessionViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _saveState = MutableStateFlow<SaveState>(SaveState.Idle)
     val saveState: StateFlow<SaveState> = _saveState.asStateFlow()
+
+    // state baru
+    private val _docFilter = MutableStateFlow(DocFilter.ORIGINAL)
+    val docFilter: StateFlow<DocFilter> = _docFilter.asStateFlow()
+
+    fun setDocFilter(f: DocFilter) { _docFilter.value = f }
 
     fun addPage(uri: Uri) = _pages.update { it + ScanPage(uri = uri) }
 
