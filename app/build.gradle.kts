@@ -5,13 +5,13 @@ plugins {
 }
 
 android {
-    namespace = "com.eon.scanapp"
+    namespace = "com.insw.scanapp"
     compileSdk {
         version = release(36)
     }
 
     defaultConfig {
-        applicationId = "com.eon.scanapp"
+        applicationId = "com.insw.scanapp"
         minSdk = 26
         targetSdk = 36
         versionCode = 1
