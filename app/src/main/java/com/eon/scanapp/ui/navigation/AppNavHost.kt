@@ -130,7 +130,11 @@ fun AppNavHost(session: ScanSessionViewModel) {
         composable(Routes.RESULT) {
             val saved = saveState as? SaveState.Saved
             if (saved != null) {
-                SaveResultScreen(uri = saved.uri, onDone = session::resetSaveState)
+                SaveResultScreen(
+                    uri = saved.uri,
+                    onRename = session::renameSaved,
+                    onDone = session::resetSaveState
+                )
             } else {
                 // State direset (Scan Lagi / Back) -> kembali ke beranda
                 LaunchedEffect(Unit) { nav.popBackStack(Routes.HOME, inclusive = false) }

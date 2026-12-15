@@ -4,6 +4,7 @@ import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.eon.scanapp.data.compress.ImageCompressor
 import com.eon.scanapp.data.image.DocFilter
 import com.eon.scanapp.data.pdf.PdfGenerator
 import com.eon.scanapp.data.storage.FileStorageRepository
@@ -80,5 +81,17 @@ class ScanSessionViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun deleteTempFiles(pages: List<ScanPage>) {
         pages.forEach { page -> page.uri.path?.let { File(it).delete() } }
+    }
+
+    /** Mengembalikan nama file sebenarnya setelah diganti. */
+    suspend fun renameSaved(newName: String): Result<String> {
+        val saved = _saveState.value as? SaveState.Saved
+            ?: return Result.failure(IllegalStateException("Tidak ada file yang tersimpan"))
+        return withContext(Dispatchers.IO) {
+            storage.renamePdf(saved.uri, newName).mapCatching { newUri ->
+                _saveState.value = SaveState.Saved(newUri) // di API 26-28 URI-nya berubah
+                ImageCompressor.queryInfo(getApplication(), newUri).name
+            }
+        }
     }
 }

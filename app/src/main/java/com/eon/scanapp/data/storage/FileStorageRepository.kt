@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
@@ -23,9 +24,70 @@ enum class StoredKind(val publicDir: String) {
 
 class FileStorageRepository(private val context: Context) {
 
-    fun savePdf(write: (OutputStream) -> Unit): Result<Uri> = runCatching {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
-        save("Scan_$stamp.pdf", "application/pdf", StoredKind.DOCUMENT, write)
+    fun renamePdf(uri: Uri, newName: String): Result<Uri> = runCatching {
+        val name = sanitizePdfName(newName) ?: throw IOException("Nama tidak valid")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) renameScoped(uri, name)
+        else renameLegacy(uri, name)
+    }
+
+    private fun renameScoped(uri: Uri, name: String): Uri {
+        val values = ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, name) }
+        val rows = try {
+            context.contentResolver.update(uri, values, null, null)
+        } catch (e: Exception) {
+            throw IOException("Nama sudah dipakai atau tidak bisa diganti")
+        }
+        if (rows == 0) throw IOException("Gagal mengganti nama")
+        return uri // URI MediaStore tidak berubah
+    }
+
+    @Suppress("DEPRECATION")
+    private fun renameLegacy(uri: Uri, name: String): Uri {
+        val dir = File(
+            Environment.getExternalStoragePublicDirectory(StoredKind.DOCUMENT.publicDir),
+            FOLDER
+        )
+        val currentName = context.contentResolver
+            .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+            ?: throw IOException("File tidak ditemukan")
+
+        val from = File(dir, currentName)
+        val to = File(dir, name)
+        if (from.name == to.name) return uri
+        // Penyimpanan eksternal tidak membedakan huruf besar/kecil: "ktp" -> "KTP" bukan bentrok
+        if (!from.name.equals(to.name, ignoreCase = true) && to.exists()) {
+            throw IOException("Nama sudah dipakai")
+        }
+        if (!from.exists() || !from.renameTo(to)) throw IOException("Gagal mengganti nama")
+
+        MediaScannerConnection.scanFile(
+            context,
+            arrayOf(from.absolutePath, to.absolutePath),
+            arrayOf("application/pdf", "application/pdf"),
+            null
+        )
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", to)
+    }
+
+    fun savePdf(displayName: String? = null, write: (OutputStream) -> Unit): Result<Uri> =
+        runCatching {
+            val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+            val name = sanitizePdfName(displayName) ?: "Scan_$stamp.pdf"
+            save(name, "application/pdf", StoredKind.DOCUMENT, write)
+        }
+
+    private fun sanitizePdfName(input: String?): String? {
+        val cleaned = input.orEmpty()
+            .replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_")
+            .trim()
+            .replace(Regex("(?i)\\.pdf$"), "")
+            .trim()
+            .trimStart('.')
+            .trimEnd('.', ' ')
+            .take(80)
+            .trim()
+        return if (cleaned.isBlank()) null else "$cleaned.pdf"
     }
 
     fun saveJpeg(sourceName: String, write: (OutputStream) -> Unit): Result<Uri> = runCatching {
