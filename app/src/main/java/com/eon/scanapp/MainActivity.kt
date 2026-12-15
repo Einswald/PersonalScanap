@@ -15,6 +15,7 @@ import androidx.lifecycle.lifecycleScope
 import com.eon.scanapp.data.storage.TempFileCleaner
 import com.eon.scanapp.ui.ScanSessionViewModel
 import com.eon.scanapp.ui.navigation.AppNavHost
+import com.eon.scanapp.ui.theme.ScanAppTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -42,7 +43,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            MaterialTheme {
+            ScanAppTheme {
                 AppNavHost(session)
             }
         }
